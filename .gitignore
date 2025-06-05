@@ -1,0 +1,32 @@
+# Ignore all .mat and .zip files in any folder
+*.mat
+*.zip
+*.mat.part
+
+# Ignore typical data and ML temp files
+__pycache__/
+*.pyc
+*.pkl
+*.h5
+*.npy
+*.npz
+*.csv
+*.json
+*.tsv
+
+# Ignore environments
+.env/
+.venv/
+env/
+venv/
+
+# Ignore IDE/editor files
+.vscode/
+.idea/
+
+# Ignore OS-generated files
+.DS_Store
+Thumbs.db
+
+# Ignore notebooks checkpoints
+.ipynb_checkpoints/
