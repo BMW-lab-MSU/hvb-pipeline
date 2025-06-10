@@ -7,6 +7,8 @@ Supported clustering methods:
     Spectral-Based
     Agglomerative Clustering
     Composite Score
+    Expectation-Maximization
+    E-FDPC
 
 Data should be preprocessed through the HyperspectralData class (see hyperspectral_data.py),
 and must be 2D (samples × bands), with each band flattened into a column.
@@ -34,7 +36,9 @@ class GroupBands:
             'kmeans' : self._kmeans,
             'spectral' : self._spectral,
             'agglomerative' : self._agglomerative,
-            'composite' : self._composite_score
+            'composite' : self._composite_score,
+            'efdpc' : self._efdpc,
+            'estmax' : self._estmax
         }
 
         if self.clustering_method not in self.supported_methods:
@@ -133,7 +137,7 @@ class GroupBands:
                 score_matrix[i, j] = score_matrix[j, i] = score
 
         # Simple clustering: connect bands with score > threshold
-        threshold = np.percentile(score_matrix, 75)  # Top 10% of scores
+        threshold = np.percentile(score_matrix, 90)  # Top 10% of scores
         groups = []
         assigned = set()
 
@@ -150,15 +154,72 @@ class GroupBands:
 
         return {"groups": {idx: g for idx, g in enumerate(groups)}}
 
-    def _band_select(self):
+    def _efdpc(self):
         """
-        Calculates XXX metric for seperating bands. The n_clusters top bands
+        Uses the E-FDPC algorithm for seperating and ranking bands. The n_clusters top bands
         are chosen as the representative band. Bands near this are then grouped together.
         Returns:
             Dictionary with cluster labels and grouped band indices
         """
         
-        # adjacent bands in the highest
+        band_vectors = self.data  # shape: (num_samples, num_bands)   
+
+        # Calculate Similiarity Matrix (S -> D)
+        _, L = np.shape(band_vectors)
+        S = np.zeros((L, L))
+        for i in range(L):
+            for j in range(L):
+                diff = band_vectors[:, i] - band_vectors[:, j]  # compare columns
+                S[i, j] = np.sum(diff ** 2)
+        D = np.sqrt(S) / L
+
+        # E-FDPC
+        D_s = np.sort(D.flatten())[::-1]
+        idx = int(np.floor(L * (L - 1) * 0.02))
+        d_ini = D_s[idx]
+        d_c = d_ini / np.exp(self.n_clusters / L)
+        rho = np.zeros(L)
+        for i in range(L):
+            for j in range(L):
+                if j == i:
+                    continue
+                rho[i] = rho[i] + np.exp(-((D[i,j]/d_c)**2))
+        I = np.argsort(rho)[::-1]
+        delta = np.zeros(L)
+        delta[I[0]] = -1
+        for i in range(1,L):
+            delta[I[i]] = np.max(D[i,:])
+            for j in range(0,i-1):
+                if D[I[i],I[j]] < delta[I[i]]:
+                    delta[I[i]] = D[I[i],I[j]]
+        delta[I[0]] = np.max(delta)
+        rho = (rho - np.min(rho)) / (np.max(rho) - np.min(rho))
+        delta = (delta - np.min(delta)) / (np.max(delta) - np.min(delta))
+        gamma = rho * (delta**delta)
+        I = np.argsort(gamma)[::-1]
+        top_bands = I[:self.n_clusters]
+
+        return top_bands
+
+    def _estmax(self):
+        """
+        Estimation-Maximation based clustering.
+        Returns:
+            Dictionary with cluster labels and grouped band indices
+        """
+        # Transpose so that each band is a feature vector: (bands, pixels)
+        band_vectors = self.data.T  # shape: (num_bands, num_samples)   
+
+        [d,N] = np.shape(band_vectors)
+        M = self.n_clusters
+
+        mu_m = 2
+
+    def get_band_centers(self):
+        """
+        Returns the center of the bands.
+        """
+        return self.clustered_data
 
     def get_groups(self):
         """
