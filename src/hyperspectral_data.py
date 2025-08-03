@@ -1,7 +1,12 @@
 """ 
-This module provides the basic framework for loading hyperspectral data.
-from '.hdr' and '.mat' formats. It also supports loading associated mask files,
+This module provides the basic framework for loading hyperspectral data
+from '.hdr' and '.mat' formats. Additionally, it supports loading associated mask files,
 flattening the data for downstream processing (e.g., classification), and normalizing.
+
+Supported normalization methods:
+    - Unit
+    - Min-Max
+    - Z-Score
 """ 
 
 from spectral import open_image
