@@ -20,7 +20,7 @@ from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_sc
 from sklearn.model_selection import train_test_split
 
 class Model:
-    def __init__(self, data, mask, model_type="knn", random_state=42, cuda=False):
+    def __init__(self, data, mask, model_type="knn", random_state=42, cuda=False, n_jobs=-1):
         """
         Initialize the classification model.
 
@@ -30,12 +30,14 @@ class Model:
             model_type (str): Type of classifier ('svm', 'knn', 'random_forest').
             random_state (int): Random seed.
             cuda (bool): Enable CUDA processing if available.
+            n_jobs (int): Number of parallel jobs (-1 uses all cores).
         """
         self.data = data
         self.mask = mask
         self.model_type = model_type.lower()
         self.random_state = random_state
         self.cuda = cuda and torch.cuda.is_available()  # Only enable if available
+        self.n_jobs = n_jobs  # Parallelization for compatible scikit-learn models
 
         self._check_valid_model()
         self.model = self._initialize_model()
@@ -49,9 +51,11 @@ class Model:
         if self.model_type == "svm":
             model = SVC(kernel='rbf', C=1.0, gamma='scale', random_state=self.random_state)
         elif self.model_type == "knn":
-            model = KNeighborsClassifier(n_neighbors=3)
+            # Parallelize neighbor search
+            model = KNeighborsClassifier(n_neighbors=3, n_jobs=self.n_jobs)
         elif self.model_type == "random_forest":
-            model = RandomForestClassifier(n_estimators=100, random_state=self.random_state)
+            # Parallelize tree building
+            model = RandomForestClassifier(n_estimators=100, random_state=self.random_state, n_jobs=self.n_jobs)
         return model
 
     def train_and_evaluate(self, test_size=0.2):
@@ -70,7 +74,10 @@ class Model:
         if self.cuda:
             print("CUDA requested, but not applicable for scikit-learn models. Skipping CUDA.")
 
+        # Train model (parallelized if supported)
         self.model.fit(X_train, y_train)
+
+        # Predict in batches if GPU/large dataset, here sklearn uses n_jobs internally
         predictions = self.model.predict(X_test)
 
         acc = accuracy_score(y_test, predictions)
@@ -89,7 +96,7 @@ class Model:
             "precision": precision,
             "recall": recall
         }, y_test, predictions
-    
+
     def plot_confusion_matrix(self, y_true, y_pred, save_path=None):
         """
         Plot and optionally save confusion matrix.

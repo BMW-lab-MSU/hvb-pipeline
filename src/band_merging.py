@@ -1,14 +1,3 @@
-"""
-This class implements unsupervised virtual band creation by merging hyperspectral bands
-within clusters/groups using various weighting strategies.
-    
-Supported methods:
-    - Entropy-based weighting
-    - Inverse redundancy weighting (correlation-based)
-    - PCA-based weighting
-    - Uniform averaging
-"""
-
 import numpy as np
 from scipy.stats import entropy
 from sklearn.decomposition import PCA
@@ -25,7 +14,7 @@ class MergeBands:
         """
         self.data = data
         self.groups = groups
-        self.method = method.lower()
+        self.method = method.lower() if method is not None else 'uniform'
 
         self.supported_methods = {
             'entropy': self._entropy_weights,
@@ -49,14 +38,31 @@ class MergeBands:
 
         for group_id, band_indices in self.groups.items():
             group_data = self.data[:, band_indices]
+
+            # --- Safe guard for empty group ---
+            if group_data.shape[1] == 0:
+                # Just create a zero vector if group is empty
+                virtual_bands.append(np.zeros(group_data.shape[0]))
+                continue
+
             weight_func = self.supported_methods[self.method]
             weights = weight_func(group_data)
-            virtual_band = group_data @ weights
-            virtual_bands.append(virtual_band)
+
+            # --- Safe guard for empty weights ---
+            if weights.size == 0:
+                virtual_bands.append(np.zeros(group_data.shape[0]))
+            else:
+                virtual_band = group_data @ weights
+                virtual_bands.append(virtual_band)
 
         return np.stack(virtual_bands, axis=1)
 
+    # -----------------------------
+    # Weighting Methods
+    # -----------------------------
     def _entropy_weights(self, group_data, bins=64):
+        if group_data.shape[1] == 1:
+            return np.array([1.0])
         ent = []
         for i in range(group_data.shape[1]):
             hist, _ = np.histogram(group_data[:, i], bins=bins, density=True)
@@ -66,15 +72,18 @@ class MergeBands:
         return weights / np.sum(weights)
 
     def _inverse_redundancy_weights(self, group_data):
+        if group_data.shape[1] == 0:
+            return np.array([])
         if group_data.shape[1] == 1:
-            return np.array([1.0])  # Single band, full weight
-
+            return np.array([1.0])
         corr = np.corrcoef(group_data.T)
         redundancy = np.sum(np.abs(corr), axis=1) - 1
         inv_redundancy = 1 / (redundancy + 1e-5)
         return inv_redundancy / np.sum(inv_redundancy)
 
     def _pca_weights(self, group_data):
+        if group_data.shape[1] == 0:
+            return np.array([])
         if group_data.shape[1] == 1:
             return np.array([1.0])
         pca = PCA(n_components=1)
@@ -83,5 +92,7 @@ class MergeBands:
         return weights / np.sum(weights)
 
     def _uniform_weights(self, group_data):
+        if group_data.shape[1] == 0:
+            return np.array([])
         n = group_data.shape[1]
         return np.ones(n) / n
