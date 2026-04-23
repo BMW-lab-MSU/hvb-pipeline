@@ -1,12 +1,11 @@
 """
-This module provides the framework for the unsupervised of clustering hyperspectral bands.
+This module provides the framework for the unsupervised clustering of hyperspectral bands.
 The clustering algorithm is selected by the user when initializing the class.
 
 Supported clustering methods:
     K-Means
     Spectral-Based
     Agglomerative Clustering
-    Composite Score
     E-FDPC
     MRMR (Unsupervised)
 
@@ -16,13 +15,12 @@ and must be 2D (samples × bands), with each band flattened into a column.
 
 import numpy as np
 from sklearn.cluster import KMeans, SpectralClustering, AgglomerativeClustering
-from sklearn.mixture import GaussianMixture
 from joblib import Parallel, delayed
 
 
 class GroupBands:
-    def __init__(self, data, clustering_method: str = 'composite', n_clusters: int = 10,
-                 random_state=42, weights=None, n_jobs: int = -1):
+    def __init__(self, data, clustering_method: str = 'kmeans', n_clusters: int = 10,
+                 random_state=42, n_jobs: int = -1):
         """
         Initialize the GroupsBands object with data, clustering method, number of clusters,
         random state (if applicable), and weights (if applicable).
@@ -32,21 +30,18 @@ class GroupBands:
             clustering_method (str): clustering algorithm to use
             n_clusters (int): number of clusters for applicable algorithms (e.g., KMeans)
             random_state (int): random state of scikit learn algorithms (defaults to 42)
-            weights (int list): weights for composite score algorith
             n_jobs (int): number of parallel jobs (-1 = use all available cores)
         """
         self.data = data
         self.n_clusters = n_clusters
         self.random_state = random_state
         self.clustering_method = clustering_method.lower()
-        self.weights = weights or (1.0, 1.0)  # default weights
         self.n_jobs = n_jobs
 
         self.supported_methods = {
             'kmeans': self._kmeans,
             'spectral': self._spectral,
             'agglomerative': self._agglomerative,
-            'composite': self._composite_score,
             'efdpc': self._efdpc,
             'umrmr': self._umrmr
         }
@@ -87,59 +82,6 @@ class GroupBands:
         for band_index, cluster_id in enumerate(labels):
             clusters[cluster_id].append(band_index)
         return {"labels": labels, "groups": clusters}
-
-    def _composite_score(self):
-        """
-        Composite score-based clustering using MI and spectral proximity.
-        Parallelized with joblib for MI computation.
-        """
-        lambda_, sigma = self.weights
-        data = self.data
-        n_bands = data.shape[1]
-
-        # Parallel pairwise MI + proximity computation
-        def compute_pair(i, j):
-            mi = self.mutual_information(data[:, i], data[:, j])
-            proximity = np.exp(-(i - j) ** 2 / (2 * sigma ** 2))
-            return i, j, mi + lambda_ * proximity
-
-        results = Parallel(n_jobs=self.n_jobs, backend="loky")(
-            delayed(compute_pair)(i, j) for i in range(n_bands) for j in range(i + 1, n_bands)
-        )
-
-        score_matrix = np.zeros((n_bands, n_bands))
-        for i, j, score in results:
-            score_matrix[i, j] = score_matrix[j, i] = score
-
-        # Thresholding and grouping (unchanged logic)
-        threshold = np.percentile(score_matrix, 75)
-        groups, assigned = [], set()
-        for i in range(n_bands):
-            if i in assigned:
-                continue
-            group = [i]
-            for j in range(n_bands):
-                if score_matrix[i, j] > threshold and j not in assigned:
-                    group.append(j)
-                    assigned.add(j)
-            assigned.add(i)
-            groups.append(sorted(group))
-
-        # Merge or split groups if needed (unchanged)
-        while len(groups) > self.n_clusters:
-            groups.sort(key=len)
-            g1, g2 = groups[0], groups[1]
-            groups = groups[2:] + [sorted(g1 + g2)]
-        while len(groups) < self.n_clusters:
-            largest = max(groups, key=len)
-            if len(largest) < 2:
-                break
-            mid = len(largest) // 2
-            groups.remove(largest)
-            groups.append(largest[:mid])
-            groups.append(largest[mid:])
-
-        return {"groups": {idx: g for idx, g in enumerate(groups)}}
 
     def _efdpc(self):
         """
@@ -218,7 +160,7 @@ class GroupBands:
         def compute_mi(i, j):
             return i, j, self.mutual_information(band_vectors[i], band_vectors[j])
 
-        results = Parallel(n_jobs=self.n_jobs, backend="loky")(
+        results = Parallel(n_jobs=self.n_jobs, backend="threading")(
             delayed(compute_mi)(i, j) for i in range(num_bands) for j in range(i + 1, num_bands)
         )
 
@@ -251,7 +193,7 @@ class GroupBands:
         return {"labels": labels, "groups": groups, "centers": selected}
 
     def get_band_centers(self):
-        """Returns the center of the grouped bands for estmax and efdpc."""
+        """Returns the center of the grouped bands for efdpc."""
         return self.clustered_data.get("centers", None)
 
     def get_groups(self):
@@ -266,10 +208,47 @@ class GroupBands:
 
     @staticmethod
     def mutual_information(x, y, bins=32):
-        """Compute mutual information between two bands."""
-        c_xy, _, _ = np.histogram2d(x, y, bins=bins)
-        c_xy = c_xy / np.sum(c_xy)
-        px, py = np.sum(c_xy, axis=1), np.sum(c_xy, axis=0)
+        """
+        Compute mutual information between two bands.
+        Handles NaNs, Infs, and constant bands safely.
+        """
+
+        # Convert to float32
+        x = np.asarray(x, dtype=np.float32)
+        y = np.asarray(y, dtype=np.float32)
+
+        # Remove non-finite samples
+        valid = np.isfinite(x) & np.isfinite(y)
+        x = x[valid]
+        y = y[valid]
+
+        # If too few valid samples, return 0
+        if x.size < 10:
+            return 0.0
+
+        # If either band is constant, MI is effectively 0
+        if np.allclose(x.min(), x.max()) or np.allclose(y.min(), y.max()):
+            return 0.0
+
+        # Explicit ranges prevent histogram2d instability
+        x_range = (float(x.min()), float(x.max()))
+        y_range = (float(y.min()), float(y.max()))
+
+        if x_range[0] == x_range[1] or y_range[0] == y_range[1]:
+            return 0.0
+
+        # Compute joint histogram
+        c_xy, _, _ = np.histogram2d(x, y, bins=bins, range=[x_range, y_range])
+
+        total = c_xy.sum()
+        if total == 0:
+            return 0.0
+
+        c_xy = c_xy / total
+
+        px = np.sum(c_xy, axis=1)
+        py = np.sum(c_xy, axis=0)
         px_py = np.outer(px, py)
+
         mask = c_xy > 0
-        return np.sum(c_xy[mask] * np.log(c_xy[mask] / px_py[mask]))
+        return float(np.sum(c_xy[mask] * np.log(c_xy[mask] / px_py[mask])))
