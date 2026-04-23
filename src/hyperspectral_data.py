@@ -122,17 +122,25 @@ class HyperspectralData():
         if method == 'zscore':
             means = np.mean(data_flat, axis=0)
             stds = np.std(data_flat, axis=0)
-            self.data = ((data_flat - means) / stds).reshape(H, W, B)
+            stds[stds == 0] = 1.0  # <- avoid divide-by-zero
+            out = (data_flat - means) / stds
 
         elif method == 'minmax':
             min_vals = np.min(data_flat, axis=0)
             max_vals = np.max(data_flat, axis=0)
-            self.data = ((data_flat - min_vals) / (max_vals - min_vals)).reshape(H, W, B)
+            denom = (max_vals - min_vals)
+            denom[denom == 0] = 1.0  # <- avoid divide-by-zero
+            out = (data_flat - min_vals) / denom
 
         elif method == 'unit':
             norms = np.linalg.norm(data_flat, axis=1, keepdims=True)
-            norms[norms == 0] = 1  # avoid divide-by-zero
-            self.data = (data_flat / norms).reshape(H, W, B)
+            norms[norms == 0] = 1.0
+            out = data_flat / norms
 
         else:
             raise ValueError(f"Unsupported normalization method: {method}")
+
+        # harden against any remaining NaN/Inf
+        out = np.nan_to_num(out, nan=0.0, posinf=0.0, neginf=0.0)
+
+        self.data = out.reshape(H, W, B).astype(np.float32, copy=False)

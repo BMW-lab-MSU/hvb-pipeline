@@ -10,8 +10,8 @@ __pycache__/
 *.h5
 *.npy
 *.npz
-*.csv
-*.json
+# *.csv
+# *.json
 *.tsv
 
 # Ignore environments

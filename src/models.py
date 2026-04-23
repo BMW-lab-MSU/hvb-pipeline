@@ -84,9 +84,6 @@ class Model:
         f1 = f1_score(y_test, predictions, average='weighted', zero_division=0)
         precision = precision_score(y_test, predictions, average='weighted', zero_division=0)
         recall = recall_score(y_test, predictions, average='weighted', zero_division=0)
-        cm = confusion_matrix(y_test, predictions)
-        disp = ConfusionMatrixDisplay(confusion_matrix=cm)
-        disp.plot()
 
         print(f"Accuracy: {acc:.4f} | F1: {f1:.4f} | Precision: {precision:.4f} | Recall: {recall:.4f}")
 
@@ -96,28 +93,3 @@ class Model:
             "precision": precision,
             "recall": recall
         }, y_test, predictions
-
-    def plot_confusion_matrix(self, y_true, y_pred, save_path=None):
-        """
-        Plot and optionally save confusion matrix.
-
-        Args:
-            y_true (ndarray): True labels.
-            y_pred (ndarray): Predicted labels.
-            save_path (str, optional): Path to save figure.
-        """
-        # Get full set of classes from full dataset
-        labels = np.unique(self.mask)
-
-        cm = confusion_matrix(y_true, y_pred, labels=labels)
-        disp = ConfusionMatrixDisplay(confusion_matrix=cm, display_labels=labels)
-
-        fig, ax = plt.subplots(figsize=(8, 8))
-        disp.plot(ax=ax, cmap='Blues', colorbar=False)
-        plt.title(f"Confusion Matrix ({self.model_type.upper()})")
-
-        if save_path:
-            plt.savefig(save_path)
-            print(f"Confusion matrix saved to {save_path}")
-        else:
-            plt.show()
